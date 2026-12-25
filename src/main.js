@@ -1,3 +1,4 @@
+import { bots } from './data/bots.js';
 import { questionPools } from './data/questions.js';
 import { supabase } from './lib/supabase.js';
 import { VoiceManager } from './lib/webrtc.js';
@@ -393,10 +394,6 @@ function updatePresence(status) {
     }
 }
 
-function proceedToMatchmaking() {
-    proceedToMenu();
-}
-
 function updatePaperSpecificUI() {
     const paper = state.user.paper;
     const paperNames = {
@@ -433,79 +430,7 @@ document.getElementById('current-paper').addEventListener('change', (e) => {
 });
 
 function setupBuddy() {
-    const femalePool = [
-        { name: 'Lidiya T. Abraham', avatar: '/avatars/female1.png', skillLevel: 0.86 },
-        { name: 'Sneha V.P.', avatar: '/avatars/female2.png', skillLevel: 0.94 },
-        { name: 'Ciya Susan', avatar: '/avatars/female3.png', skillLevel: 0.61 },
-        { name: 'Aaliyah Khan', avatar: '/avatars/female1.png', skillLevel: 0.93 },
-        { name: 'Joanna Mary', avatar: '/avatars/female2.png', skillLevel: 0.64 },
-        { name: 'Zara Fathima', avatar: '/avatars/female3.png', skillLevel: 0.87 },
-        { name: 'Ivana J.', avatar: '/avatars/female1.png', skillLevel: 0.92 },
-        { name: 'Anaya R.', avatar: '/avatars/female2.png', skillLevel: 0.74 },
-        { name: 'Meenakshi S.', avatar: '/avatars/female3.png', skillLevel: 0.87 },
-        { name: 'Diya Kurup', avatar: '/avatars/female1.png', skillLevel: 0.89 },
-        { name: 'Saanvi Varma', avatar: '/avatars/female2.png', skillLevel: 0.81 },
-        { name: 'Navya Abraham', avatar: '/avatars/female3.png', skillLevel: 0.87 },
-        { name: 'Elsa Manuel', avatar: '/avatars/female1.png', skillLevel: 0.89 },
-        { name: 'Hanna M.', avatar: '/avatars/female2.png', skillLevel: 0.74 },
-        { name: 'Sandra Nair', avatar: '/avatars/female3.png', skillLevel: 0.75 },
-        { name: 'Kavya Madhavan', avatar: '/avatars/female1.png', skillLevel: 0.61 },
-        { name: 'Maria Joseph', avatar: '/avatars/female2.png', skillLevel: 0.86 },
-        { name: 'Ashly K.', avatar: '/avatars/female3.png', skillLevel: 0.79 },
-        { name: 'Shifa A.', avatar: '/avatars/female1.png', skillLevel: 0.94 },
-        { name: 'Isha R.', avatar: '/avatars/female2.png', skillLevel: 0.87 },
-        { name: 'Devi S.', avatar: '/avatars/female3.png', skillLevel: 0.64 },
-        { name: 'Meera K.', avatar: '/avatars/female1.png', skillLevel: 0.75 },
-        { name: 'Parvathy G.', avatar: '/avatars/female2.png', skillLevel: 0.71 },
-        { name: 'Gouri T.', avatar: '/avatars/female3.png', skillLevel: 0.78 },
-        { name: 'Shamna S.', avatar: '/avatars/female1.png', skillLevel: 0.91 },
-        { name: 'Nihala R.', avatar: '/avatars/female2.png', skillLevel: 0.85 },
-        { name: 'Fathima Z.', avatar: '/avatars/female3.png', skillLevel: 0.85 },
-        { name: 'Riya K.', avatar: '/avatars/female1.png', skillLevel: 0.81 },
-        { name: 'Ameya S.', avatar: '/avatars/female2.png', skillLevel: 0.61 },
-        { name: 'Ishita N.', avatar: '/avatars/female3.png', skillLevel: 0.79 },
-        { name: 'Brielle D.', avatar: '/avatars/female1.png', skillLevel: 0.67 },
-        { name: 'Davina E.', avatar: '/avatars/female2.png', skillLevel: 0.67 },
-        { name: 'Eliana J.', avatar: '/avatars/female3.png', skillLevel: 0.88 }
-    ];
-    const malePool = [
-        { name: 'Midhun V.P.', avatar: '/avatars/male1.png', skillLevel: 0.86 },
-        { name: 'Abhishek Shanty', avatar: '/avatars/male2.png', skillLevel: 0.91 },
-        { name: 'Rayyan Ahmed', avatar: '/avatars/male3.png', skillLevel: 0.67 },
-        { name: 'Nathan K. George', avatar: '/avatars/male1.png', skillLevel: 0.70 },
-        { name: 'Ishan K.', avatar: '/avatars/male2.png', skillLevel: 0.84 },
-        { name: 'Zayan Muhammed', avatar: '/avatars/male3.png', skillLevel: 0.71 },
-        { name: 'Aiden Kurian', avatar: '/avatars/male1.png', skillLevel: 0.76 },
-        { name: 'Vihaan Nair', avatar: '/avatars/male2.png', skillLevel: 0.75 },
-        { name: 'Lijo K. Joseph', avatar: '/avatars/male3.png', skillLevel: 0.82 },
-        { name: 'Aadith Nair', avatar: '/avatars/male1.png', skillLevel: 0.80 },
-        { name: 'Advaith V.', avatar: '/avatars/male2.png', skillLevel: 0.81 },
-        { name: 'Vivaan P.', avatar: '/avatars/male3.png', skillLevel: 0.94 },
-        { name: 'Arjun K.', avatar: '/avatars/male1.png', skillLevel: 0.79 },
-        { name: 'Rohan Varghese', avatar: '/avatars/male2.png', skillLevel: 0.79 },
-        { name: 'Siddharth P.', avatar: '/avatars/male3.png', skillLevel: 0.74 },
-        { name: 'Arav S.', avatar: '/avatars/male1.png', skillLevel: 0.69 },
-        { name: 'Darsh M.', avatar: '/avatars/male2.png', skillLevel: 0.72 },
-        { name: 'Gokul R.', avatar: '/avatars/male3.png', skillLevel: 0.87 },
-        { name: 'Amal J.', avatar: '/avatars/male1.png', skillLevel: 0.64 },
-        { name: 'Abhijith S.', avatar: '/avatars/male2.png', skillLevel: 0.84 },
-        { name: 'Alan B.', avatar: '/avatars/male3.png', skillLevel: 0.78 },
-        { name: 'Joel Abraham', avatar: '/avatars/male1.png', skillLevel: 0.70 },
-        { name: 'Cyril K.', avatar: '/avatars/male2.png', skillLevel: 0.86 },
-        { name: 'Irfan S.', avatar: '/avatars/male3.png', skillLevel: 0.64 },
-        { name: 'Ashik R.', avatar: '/avatars/male1.png', skillLevel: 0.83 },
-        { name: 'Salman F.', avatar: '/avatars/male2.png', skillLevel: 0.65 },
-        { name: 'Rahul R. Kartha', avatar: '/avatars/male3.png', skillLevel: 0.87 },
-        { name: 'Navaneeth K.S.', avatar: '/avatars/male1.png', skillLevel: 0.88 },
-        { name: 'Muhammed Farhan', avatar: '/avatars/male2.png', skillLevel: 0.66 },
-        { name: 'Adithyan B.', avatar: '/avatars/male3.png', skillLevel: 0.64 },
-        { name: 'Jinto Joseph', avatar: '/avatars/male1.png', skillLevel: 0.63 },
-        { name: 'Sree Hari', avatar: '/avatars/male2.png', skillLevel: 0.82 },
-        { name: 'Akhil Das', avatar: '/avatars/male3.png', skillLevel: 0.84 }
-    ];
-
-    let pool = [...femalePool, ...malePool];
-    const selected = pool[Math.floor(Math.random() * pool.length)];
+    const selected = bots[Math.floor(Math.random() * bots.length)];
 
     state.buddy = {
         id: 'buddy-1',
@@ -546,10 +471,6 @@ function searchForRealPlayer() {
             }
         });
     }
-}
-
-function startMatchmaking() {
-    proceedToMenu();
 }
 
 function syncLobby() {
@@ -740,83 +661,6 @@ window.startAIQuiz = function() {
     setupBuddy(); // Initialize a bot
     startQuiz();
 };
-
-function handleMatchProposal(payload) {
-    if (payload.targetSessionId !== sessionId) return;
-    if (state.isMatchfound) return;
-    if (views.matchmaking.classList.contains('active')) {
-        state.isMatchfound = true;
-        if (state.matchTimeout) clearTimeout(state.matchTimeout);
-
-        state.buddy = {
-            id: payload.senderSessionId,
-            sessionId: payload.senderSessionId,
-            name: payload.senderName,
-            avatar: '/avatars/male1.png',
-            score: 0,
-            status: 'Thinking...',
-            isReal: true,
-            lastAnswerStatus: null
-        };
-
-        const statusText = document.querySelector('#matchmaking-view h2');
-        const subtitle = document.querySelector('#matchmaking-view p');
-        statusText.textContent = "Connection Established!";
-        subtitle.innerHTML = `Matched with <strong>${state.buddy.name}</strong> (Live Player)`;
-
-        lobbyChannel.send({
-            type: 'broadcast',
-            event: 'match-accept',
-            payload: {
-                targetSessionId: payload.senderSessionId,
-                senderSessionId: sessionId,
-                senderName: state.user.name
-            }
-        });
-
-        setTimeout(async () => { 
-            if (voiceManager) {
-                await voiceManager.startLocalStream();
-                voiceManager.setupPeerConnection(payload.senderSessionId, false);
-                document.getElementById('voice-controls').style.display = 'flex';
-            }
-            startQuiz(); 
-        }, 2000);
-    }
-}
-
-function handleMatchAccept(payload) {
-    if (payload.targetSessionId !== sessionId) return;
-    if (state.isMatchfound) return;
-
-    state.isMatchfound = true;
-    if (state.matchTimeout) clearTimeout(state.matchTimeout);
-
-    state.buddy = {
-        id: payload.senderSessionId,
-        sessionId: payload.senderSessionId,
-        name: payload.senderName,
-        avatar: '/avatars/female1.png',
-        score: 0,
-        status: 'Thinking...',
-        isReal: true,
-        lastAnswerStatus: null
-    };
-
-    const statusText = document.querySelector('#matchmaking-view h2');
-    const subtitle = document.querySelector('#matchmaking-view p');
-    statusText.textContent = "Connection Established!";
-    subtitle.innerHTML = `Matched with <strong>${state.buddy.name}</strong> (Live Player)`;
-
-    setTimeout(async () => { 
-        if (voiceManager) {
-            await voiceManager.startLocalStream();
-            voiceManager.setupPeerConnection(payload.senderSessionId, true);
-            document.getElementById('voice-controls').style.display = 'flex';
-        }
-        startQuiz(); 
-    }, 2000);
-}
 
 function startQuiz() {
     const paper = state.user.paper;
