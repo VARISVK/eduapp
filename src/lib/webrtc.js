@@ -9,7 +9,7 @@ export class VoiceManager {
         this.ready = Promise.resolve();
         this.signalQueue = Promise.resolve();
         this.isMuted = false;
-        
+
         this.config = {
             iceServers: [
                 { urls: 'stun:stun.l.google.com:19302' },
@@ -33,8 +33,9 @@ export class VoiceManager {
     /** Starts the microphone and connects to one matched peer. */
     connect(peerId, isInitiator) {
         this.peerId = peerId;
-        this.ready = this.startLocalStream()
-            .then(() => this.setupPeerConnection(peerId, isInitiator));
+        this.ready = this.startLocalStream().then(() =>
+            this.setupPeerConnection(peerId, isInitiator)
+        );
         return this.ready;
     }
 
@@ -51,7 +52,7 @@ export class VoiceManager {
 
     setupPeerConnection(targetId, isInitiator) {
         if (this.peerConnection) this.peerConnection.close();
-        
+
         this.peerConnection = new RTCPeerConnection(this.config);
 
         // Add local tracks
@@ -62,7 +63,7 @@ export class VoiceManager {
         }
 
         // Handle remote stream
-        this.peerConnection.ontrack = (event) => {
+        this.peerConnection.ontrack = event => {
             if (this.callbacks.onRemoteStream) {
                 this.callbacks.onRemoteStream(event.streams[0]);
                 this.setupVolumeDetection(event.streams[0], 'remote');
@@ -70,7 +71,7 @@ export class VoiceManager {
         };
 
         // Handle ICE candidates
-        this.peerConnection.onicecandidate = (event) => {
+        this.peerConnection.onicecandidate = event => {
             if (event.candidate) {
                 this.sendSignal({
                     type: 'candidate',
@@ -111,7 +112,9 @@ export class VoiceManager {
                 targetId: senderId
             });
         } else if (signal.type === 'answer') {
-            await this.peerConnection.setRemoteDescription(new RTCSessionDescription(signal.answer));
+            await this.peerConnection.setRemoteDescription(
+                new RTCSessionDescription(signal.answer)
+            );
         } else if (signal.type === 'candidate') {
             if (this.peerConnection) {
                 await this.peerConnection.addIceCandidate(new RTCIceCandidate(signal.candidate));

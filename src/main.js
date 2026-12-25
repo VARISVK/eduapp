@@ -2,7 +2,12 @@ import { bots } from './data/bots.js';
 import { questionPools } from './data/questions.js';
 import { el } from './lib/dom.js';
 import { isExpectedAccept, parseScoreUpdate, safeAvatar, safeText } from './lib/protocol.js';
-import { calculatePoints, isCorrectAnswer, QUESTION_SECONDS, WRONG_ANSWER_PENALTY } from './lib/scoring.js';
+import {
+    calculatePoints,
+    isCorrectAnswer,
+    QUESTION_SECONDS,
+    WRONG_ANSWER_PENALTY
+} from './lib/scoring.js';
 import { supabase } from './lib/supabase.js';
 import { createUser, findUser, saveFinalScore } from './lib/users.js';
 import { VoiceManager } from './lib/webrtc.js';
@@ -81,7 +86,9 @@ function initLobby() {
     // All listeners are bound before subscribe(): Supabase rejects presence
     // listeners added afterwards.
     lobbyChannel
-        .on('broadcast', { event: 'match-proposal' }, ({ payload }) => handleIncomingInvite(payload))
+        .on('broadcast', { event: 'match-proposal' }, ({ payload }) =>
+            handleIncomingInvite(payload)
+        )
         .on('broadcast', { event: 'match-accept' }, ({ payload }) => handleInviteAccepted(payload))
         .on('broadcast', { event: 'match-ready' }, ({ payload }) => handleBuddyReady(payload))
         .on('broadcast', { event: 'score-update' }, ({ payload }) => handleScoreUpdate(payload))
@@ -97,18 +104,18 @@ function initLobby() {
 
 function initVoice() {
     voiceManager = new VoiceManager(lobbyChannel, sessionId, {
-        onRemoteStream: (stream) => {
+        onRemoteStream: stream => {
             const remoteAudio = document.getElementById('remote-audio');
             if (remoteAudio) remoteAudio.srcObject = stream;
         },
-        onLocalSpeaking: (isSpeaking) => {
+        onLocalSpeaking: isSpeaking => {
             if (state.voice.isLocalSpeaking !== isSpeaking) {
                 state.voice.isLocalSpeaking = isSpeaking;
                 updateVoiceUI();
                 renderBuddy();
             }
         },
-        onRemoteSpeaking: (isSpeaking) => {
+        onRemoteSpeaking: isSpeaking => {
             if (state.voice.isRemoteSpeaking !== isSpeaking) {
                 state.voice.isRemoteSpeaking = isSpeaking;
                 renderBuddy();
@@ -166,24 +173,26 @@ const authSubmitBtn = document.getElementById('auth-submit');
 const identifierLabel = document.getElementById('identifier-label');
 const authError = document.getElementById('auth-error');
 
-toggleLink.addEventListener('click', (e) => {
+toggleLink.addEventListener('click', e => {
     e.preventDefault();
     state.authMode = state.authMode === 'signup' ? 'login' : 'signup';
-    
+
     if (state.authMode === 'login') {
         onboardingForm.classList.add('onboarding-login-mode');
         toggleText.textContent = "Don't have an account?";
-        toggleLink.textContent = "Sign Up";
-        authSubmitBtn.textContent = "Login";
-        identifierLabel.textContent = "Gmail ID or Phone Number";
+        toggleLink.textContent = 'Sign Up';
+        authSubmitBtn.textContent = 'Login';
+        identifierLabel.textContent = 'Gmail ID or Phone Number';
         // Remove required attribute from fields that are hidden
-        onboardingForm.querySelectorAll('.signup-only input, .signup-only select').forEach(el => el.required = false);
+        onboardingForm
+            .querySelectorAll('.signup-only input, .signup-only select')
+            .forEach(el => (el.required = false));
     } else {
         onboardingForm.classList.remove('onboarding-login-mode');
-        toggleText.textContent = "Already have an account?";
-        toggleLink.textContent = "Login";
-        authSubmitBtn.textContent = "Find a Buddy";
-        identifierLabel.textContent = "Gmail ID";
+        toggleText.textContent = 'Already have an account?';
+        toggleLink.textContent = 'Login';
+        authSubmitBtn.textContent = 'Find a Buddy';
+        identifierLabel.textContent = 'Gmail ID';
         onboardingForm
             .querySelectorAll('.signup-only input:not(#last-score), .signup-only select')
             .forEach(field => (field.required = true));
@@ -202,7 +211,7 @@ if (logoutBtn) {
 }
 
 // --- Onboarding ---
-onboardingForm.addEventListener('submit', async (e) => {
+onboardingForm.addEventListener('submit', async e => {
     e.preventDefault();
     authError.style.display = 'none';
 
@@ -227,7 +236,7 @@ async function handleSignup(btn, originalText) {
     state.user.institute = document.getElementById('institute').value;
     state.user.gender = 'unspecified';
     state.user.avatar = '/avatars/male2.png';
-    
+
     try {
         const user = await createUser(supabase, {
             name: state.user.name,
@@ -243,7 +252,7 @@ async function handleSignup(btn, originalText) {
         proceedToMenu();
     } catch (err) {
         console.error('Error saving to Supabase:', err);
-        authError.textContent = "Error creating account. Please try again.";
+        authError.textContent = 'Error creating account. Please try again.';
         authError.style.display = 'block';
     } finally {
         btn.textContent = originalText;
@@ -253,7 +262,7 @@ async function handleSignup(btn, originalText) {
 
 async function handleLogin(btn, originalText) {
     const identifier = document.getElementById('gmail').value.trim();
-    
+
     try {
         const data = await findUser(supabase, identifier);
 
@@ -267,16 +276,17 @@ async function handleLogin(btn, originalText) {
             state.user.lastScore = data.last_score;
             state.user.institute = data.institute;
             state.user.gender = data.gender || 'unspecified';
-            state.user.avatar = data.gender === 'female' ? '/avatars/female2.png' : '/avatars/male2.png';
-            
+            state.user.avatar =
+                data.gender === 'female' ? '/avatars/female2.png' : '/avatars/male2.png';
+
             proceedToMenu();
         } else {
-            authError.textContent = "Account not found. Use Gmail or Phone used during signup.";
+            authError.textContent = 'Account not found. Use Gmail or Phone used during signup.';
             authError.style.display = 'block';
         }
     } catch (err) {
         console.error('Error logging in:', err);
-        authError.textContent = "Login connection failed. Please try again.";
+        authError.textContent = 'Login connection failed. Please try again.';
         authError.style.display = 'block';
     } finally {
         btn.textContent = originalText;
@@ -287,11 +297,11 @@ async function handleLogin(btn, originalText) {
 function proceedToMenu() {
     updatePaperSpecificUI();
     showView('menu');
-    
+
     // Update Menu UI
     document.getElementById('menu-username').textContent = state.user.name;
     document.getElementById('menu-user-paper').textContent = state.user.paper;
-    
+
     // Set presence to IDLE
     updatePresence('idle');
 
@@ -300,11 +310,11 @@ function proceedToMenu() {
     startBtn.onclick = () => showChoiceMenu();
 }
 
-window.showChoiceMenu = function() {
+window.showChoiceMenu = function () {
     document.getElementById('choice-modal').style.display = 'flex';
 };
 
-window.closeModal = function(id) {
+window.closeModal = function (id) {
     document.getElementById(id).style.display = 'none';
 };
 
@@ -334,11 +344,9 @@ function startQuickMatch() {
         if (state.isMatchfound) return;
         setupBuddy();
         document.querySelector('.radar-status').textContent = 'Buddy Found!';
-        document.getElementById('radar-subtitle').replaceChildren(
-            'Matched with ',
-            el('strong', '', state.buddy.name),
-            ' (Bot)'
-        );
+        document
+            .getElementById('radar-subtitle')
+            .replaceChildren('Matched with ', el('strong', '', state.buddy.name), ' (Bot)');
         state.matchTimeout = setTimeout(() => startQuiz(), 2000);
     }, 10000);
 }
@@ -370,34 +378,34 @@ function updatePresence(status) {
 function updatePaperSpecificUI() {
     const paper = state.user.paper;
     const paperNames = {
-        'TX': 'Taxation',
-        'FM': 'Financial Management',
-        'AFM': 'Advanced Financial Management',
-        'PM': 'Performance Management',
-        'APM': 'Advanced Performance Management',
-        'AA': 'Audit and Assurance',
-        'FR': 'Financial Reporting',
-        'SBR': 'Strategic Business Reporting',
-        'MA': 'Management Accounting',
-        'FA': 'Financial Accounting',
-        'BT': 'Business and Technology',
-        'LW': 'Corporate and Business Law',
-        'SBL': 'Strategic Business Leader'
+        TX: 'Taxation',
+        FM: 'Financial Management',
+        AFM: 'Advanced Financial Management',
+        PM: 'Performance Management',
+        APM: 'Advanced Performance Management',
+        AA: 'Audit and Assurance',
+        FR: 'Financial Reporting',
+        SBR: 'Strategic Business Reporting',
+        MA: 'Management Accounting',
+        FA: 'Financial Accounting',
+        BT: 'Business and Technology',
+        LW: 'Corporate and Business Law',
+        SBL: 'Strategic Business Leader'
     };
     const paperName = paperNames[paper] || paper;
-    
+
     const onboardingSubtitle = document.getElementById('onboarding-subtitle');
     if (onboardingSubtitle) {
         onboardingSubtitle.textContent = `Ace your ${paperName.toLowerCase()} exam with a companion.`;
     }
-    
+
     const matchmakingSubtitle = document.getElementById('matchmaking-subtitle');
     if (matchmakingSubtitle) {
         matchmakingSubtitle.textContent = `Matching you with a ${paperName.toLowerCase()} expert.`;
     }
 }
 
-document.getElementById('current-paper').addEventListener('change', (e) => {
+document.getElementById('current-paper').addEventListener('change', e => {
     state.user.paper = e.target.value;
     updatePaperSpecificUI();
 });
@@ -473,7 +481,7 @@ function syncLobby() {
 
     state.lobby.onlineUsers = users;
     renderLobby();
-    
+
     // Update Menu stats online count
     const menuCount = document.getElementById('menu-online-count');
     if (menuCount) menuCount.textContent = users.length + 1; // +1 for self
@@ -541,7 +549,7 @@ function handleIncomingInvite(payload) {
         senderPaper: safeText(payload.senderPaper, 10),
         senderAvatar: safeAvatar(payload.senderAvatar)
     };
-    
+
     const modal = document.getElementById('invite-modal');
     document.getElementById('inviter-name').textContent = state.lobby.invitation.senderName;
     document.getElementById('inviter-paper').textContent = state.lobby.invitation.senderPaper;
@@ -632,7 +640,7 @@ function setupStudyRoom(buddyId, buddyName, buddyAvatar, isInitiator) {
         startBtn.disabled = true;
         state.lobby.isReady = true;
         document.querySelector('#local-ready-player .ready-tag').classList.add('active');
-        
+
         lobbyChannel.send({
             type: 'broadcast',
             event: 'match-ready',
@@ -658,7 +666,7 @@ function checkBothReady() {
     }
 }
 
-window.startAIQuiz = function() {
+window.startAIQuiz = function () {
     setupBuddy(); // Initialize a bot
     startQuiz();
 };
@@ -697,7 +705,7 @@ function startQuiz() {
     } else {
         state.currentQuestions = questionPools.TX;
     }
-    
+
     updatePresence('in-game');
 
     showView('quiz');
@@ -714,19 +722,26 @@ function renderQuestion() {
         state.buddy.status = 'Thinking...';
     }
     state.timeLeft = QUESTION_SECONDS;
-    
+
     const question = state.currentQuestions[state.currentQuestionIndex];
-    if (!question) { finishQuiz(); return; }
+    if (!question) {
+        finishQuiz();
+        return;
+    }
 
     const container = document.getElementById('question-container');
     container.innerHTML = '';
-    
+
     container.classList.remove('question-slide');
     void container.offsetWidth;
     container.classList.add('question-slide');
 
-    document.getElementById('question-counter').textContent = `Question ${state.currentQuestionIndex + 1}/${state.currentQuestions.length}`;
-    document.documentElement.style.setProperty('--progress', `${((state.currentQuestionIndex + 1) / state.currentQuestions.length) * 100}%`);
+    document.getElementById('question-counter').textContent =
+        `Question ${state.currentQuestionIndex + 1}/${state.currentQuestions.length}`;
+    document.documentElement.style.setProperty(
+        '--progress',
+        `${((state.currentQuestionIndex + 1) / state.currentQuestions.length) * 100}%`
+    );
 
     const qText = document.createElement('h2');
     qText.className = 'question-text';
@@ -750,7 +765,7 @@ function renderMCQ(container, question) {
     const isMulti = question.type === 'multi-select';
     const grid = document.createElement('div');
     grid.className = 'choices-grid';
-    
+
     const selectedChoices = new Set();
     Object.entries(question.choices).forEach(([key, val]) => {
         const btn = document.createElement('button');
@@ -761,7 +776,9 @@ function renderMCQ(container, question) {
             if (state.isAnswered) return;
             if (isMulti) {
                 btn.classList.toggle('selected');
-                btn.classList.contains('selected') ? selectedChoices.add(key) : selectedChoices.delete(key);
+                btn.classList.contains('selected')
+                    ? selectedChoices.add(key)
+                    : selectedChoices.delete(key);
             } else {
                 handleAnswer(key, btn);
             }
@@ -845,7 +862,9 @@ function handleAnswer(choiceId, element) {
         if (element) element.classList.add('correct');
         if (Array.isArray(question.answer)) {
             const btns = document.querySelectorAll('.choice-btn');
-            btns.forEach(b => { if (question.answer.includes(b.dataset.key)) b.classList.add('correct'); });
+            btns.forEach(b => {
+                if (question.answer.includes(b.dataset.key)) b.classList.add('correct');
+            });
         }
     } else {
         state.user.lastAnswerStatus = 'wrong';
@@ -853,7 +872,9 @@ function handleAnswer(choiceId, element) {
         if (element) element.classList.add('wrong');
         const btns = document.querySelectorAll('.choice-btn');
         btns.forEach(b => {
-            const isCorrectOption = Array.isArray(question.answer) ? question.answer.includes(b.dataset.key) : b.dataset.key === question.answer;
+            const isCorrectOption = Array.isArray(question.answer)
+                ? question.answer.includes(b.dataset.key)
+                : b.dataset.key === question.answer;
             if (isCorrectOption) b.classList.add('correct');
             else if (b.classList.contains('selected') || b === element) b.classList.add('wrong');
         });
@@ -868,7 +889,9 @@ function handleCategorizationAnswer(choices) {
     state.isAnswered = true;
     const question = state.currentQuestions[state.currentQuestionIndex];
     let correctCount = 0;
-    question.items.forEach(item => { if (choices[item.id] === item.answer) correctCount++; });
+    question.items.forEach(item => {
+        if (choices[item.id] === item.answer) correctCount++;
+    });
     if (correctCount === question.items.length) {
         state.user.lastAnswerStatus = 'correct';
         state.user.score += calculatePoints(state.timeLeft);
@@ -882,7 +905,8 @@ function handleCategorizationAnswer(choices) {
 }
 
 function checkBothAnswered() {
-    if (state.isAnswered && state.buddy.answeredIndex === state.currentQuestionIndex) nextQuestion();
+    if (state.isAnswered && state.buddy.answeredIndex === state.currentQuestionIndex)
+        nextQuestion();
 }
 
 function nextQuestion() {
@@ -977,7 +1001,10 @@ function simulateBuddy() {
     state.botActions.push(action);
 }
 
-function stopBotSimulation() { state.botActions.forEach(timeout => clearTimeout(timeout)); state.botActions = []; }
+function stopBotSimulation() {
+    state.botActions.forEach(timeout => clearTimeout(timeout));
+    state.botActions = [];
+}
 
 function startTimer() {
     const circle = document.getElementById('timer-circle');
@@ -1022,7 +1049,10 @@ async function finishQuiz() {
         })
     );
     if (state.user.supabaseId) {
-        try { await saveFinalScore(supabase, state.user.supabaseId, state.user.score); }
-        catch (err) { console.error('Error updating final score:', err); }
+        try {
+            await saveFinalScore(supabase, state.user.supabaseId, state.user.score);
+        } catch (err) {
+            console.error('Error updating final score:', err);
+        }
     }
 }

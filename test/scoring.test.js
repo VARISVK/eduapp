@@ -19,11 +19,17 @@ test('every question can be answered', () => {
         for (const q of questions) {
             const label = `${pool} question ${q.id}`;
             if (q.type === 'categorization') {
-                assert.ok(q.items.every(item => q.options.includes(item.answer)), label);
+                assert.ok(
+                    q.items.every(item => q.options.includes(item.answer)),
+                    label
+                );
             } else if (q.type === 'input') {
                 assert.ok(q.answer !== undefined, label);
             } else {
-                assert.ok([q.answer].flat().every(key => key in q.choices), label);
+                assert.ok(
+                    [q.answer].flat().every(key => key in q.choices),
+                    label
+                );
             }
         }
     }
