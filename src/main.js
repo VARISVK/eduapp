@@ -1,6 +1,10 @@
 import { bots } from './data/bots.js';
 import { questionPools } from './data/questions.js';
+import { el } from './lib/dom.js';
+import { isExpectedAccept, parseScoreUpdate, safeAvatar, safeText } from './lib/protocol.js';
+import { calculatePoints, isCorrectAnswer, QUESTION_SECONDS, WRONG_ANSWER_PENALTY } from './lib/scoring.js';
 import { supabase } from './lib/supabase.js';
+import { createUser, findUser, saveFinalScore } from './lib/users.js';
 import { VoiceManager } from './lib/webrtc.js';
 
 // Global Voice Manager
@@ -9,6 +13,7 @@ let voiceManager = null;
 // Session Management
 const sessionId = crypto.randomUUID();
 let lobbyChannel = null;
+const sentInvites = new Set();
 
 // State Management
 let state = {
@@ -30,10 +35,13 @@ let state = {
     currentQuestionIndex: 0,
     currentQuestions: [],
     timer: null,
-    timeLeft: 108,
+    timeLeft: QUESTION_SECONDS,
     isAnswered: false,
     botActions: [],
     isMatchfound: false,
+    quizStarted: false,
+    isAdvancing: false,
+    presenceStatus: 'idle',
     matchTimeout: null,
     authMode: 'signup', // 'signup' or 'login'
     voice: {
@@ -70,48 +78,21 @@ function initLobby() {
         config: { presence: { key: sessionId } }
     });
 
+    // All listeners are bound before subscribe(): Supabase rejects presence
+    // listeners added afterwards.
     lobbyChannel
-        .on('broadcast', { event: 'match-proposal' }, payload => {
-            handleIncomingInvite(payload);
-        })
-        .on('broadcast', { event: 'match-accept' }, payload => {
-            handleInviteAccepted(payload);
-        })
-        .on('broadcast', { event: 'match-ready' }, payload => {
-            handleBuddyReady(payload);
-        })
-        .on('broadcast', { event: 'score-update' }, payload => {
-            if (state.buddy && payload.sessionId === state.buddy.sessionId) {
-                state.buddy.score = payload.score;
-                state.buddy.status = payload.status;
-                state.buddy.lastAnswerStatus = payload.lastAnswerStatus;
-                updateScores();
-            }
-        })
-        .subscribe(async (status) => {
-            if (status === 'SUBSCRIBED') {
-                await lobbyChannel.track({
-                    name: state.user.name || 'Anonymous',
-                    paper: state.user.paper,
-                    status: 'idle',
-                    joined_at: new Date().toISOString()
-                });
-                
-                // Initialize Voice Manager
-                initVoice();
+        .on('broadcast', { event: 'match-proposal' }, ({ payload }) => handleIncomingInvite(payload))
+        .on('broadcast', { event: 'match-accept' }, ({ payload }) => handleInviteAccepted(payload))
+        .on('broadcast', { event: 'match-ready' }, ({ payload }) => handleBuddyReady(payload))
+        .on('broadcast', { event: 'score-update' }, ({ payload }) => handleScoreUpdate(payload))
+        .on('presence', { event: 'sync' }, syncLobby);
 
-                // Start syncing lobby
-                lobbyChannel.on('presence', { event: 'sync' }, () => {
-                    syncLobby();
-                });
-                lobbyChannel.on('presence', { event: 'join' }, ({ newPresences }) => {
-                    syncLobby();
-                });
-                lobbyChannel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
-                    syncLobby();
-                });
-            }
-        });
+    initVoice();
+
+    lobbyChannel.subscribe(status => {
+        // Re-announce ourselves after logging in early or reconnecting.
+        if (status === 'SUBSCRIBED' && state.user.name) updatePresence(state.presenceStatus);
+    });
 }
 
 function initVoice() {
@@ -203,7 +184,9 @@ toggleLink.addEventListener('click', (e) => {
         toggleLink.textContent = "Login";
         authSubmitBtn.textContent = "Find a Buddy";
         identifierLabel.textContent = "Gmail ID";
-        // Restore required attribute
+        onboardingForm
+            .querySelectorAll('.signup-only input:not(#last-score), .signup-only select')
+            .forEach(field => (field.required = true));
     }
     authError.style.display = 'none';
 });
@@ -236,9 +219,9 @@ onboardingForm.addEventListener('submit', async (e) => {
 });
 
 async function handleSignup(btn, originalText) {
-    state.user.name = document.getElementById('username').value;
-    state.user.phone = document.getElementById('phone').value;
-    state.user.gmail = document.getElementById('gmail').value;
+    state.user.name = document.getElementById('username').value.trim();
+    state.user.phone = document.getElementById('phone').value.trim();
+    state.user.gmail = document.getElementById('gmail').value.trim();
     state.user.paper = document.getElementById('current-paper').value;
     state.user.lastScore = Number(document.getElementById('last-score').value) || 0;
     state.user.institute = document.getElementById('institute').value;
@@ -246,25 +229,18 @@ async function handleSignup(btn, originalText) {
     state.user.avatar = '/avatars/male2.png';
     
     try {
-        const { data, error } = await supabase
-            .from('study_buddy_users')
-            .insert([{
-                name: state.user.name,
-                gmail: state.user.gmail,
-                phone: state.user.phone,
-                paper: state.user.paper,
-                last_score: state.user.lastScore,
-                institute: state.user.institute,
-                gender: state.user.gender,
-                final_score: 0
-            }])
-            .select();
-
-        if (error) throw error;
-        if (data && data[0]) {
-            state.user.supabaseId = data[0].id;
-            proceedToMenu();
-        }
+        const user = await createUser(supabase, {
+            name: state.user.name,
+            gmail: state.user.gmail,
+            phone: state.user.phone,
+            paper: state.user.paper,
+            last_score: state.user.lastScore,
+            institute: state.user.institute,
+            gender: state.user.gender,
+            final_score: 0
+        });
+        state.user.supabaseId = user.id;
+        proceedToMenu();
     } catch (err) {
         console.error('Error saving to Supabase:', err);
         authError.textContent = "Error creating account. Please try again.";
@@ -279,15 +255,8 @@ async function handleLogin(btn, originalText) {
     const identifier = document.getElementById('gmail').value.trim();
     
     try {
-        // Query by either Gmail or Phone
-        const { data, error } = await supabase
-            .from('study_buddy_users')
-            .select('*')
-            .or(`gmail.eq."${identifier}",phone.eq."${identifier}"`)
-            .maybeSingle();
+        const data = await findUser(supabase, identifier);
 
-        if (error) throw error;
-        
         if (data) {
             // Populate state from retrieved user
             state.user.supabaseId = data.id;
@@ -351,37 +320,41 @@ document.getElementById('choose-lobby').onclick = () => {
 };
 
 function startQuickMatch() {
+    clearTimeout(state.matchTimeout);
     state.isMatchfound = false;
     showView('matchmaking');
     document.getElementById('radar-container').style.display = 'block';
     document.getElementById('lobby-container').style.display = 'none';
-    
-    // Update presence to SEARCHING
+
     updatePresence('searching');
-    
-    // Start automated search
     searchForRealPlayer();
-    
+
     // Bot fallback after 10s
     state.matchTimeout = setTimeout(() => {
-        if (!state.isMatchfound) {
-            document.querySelector('.radar-status').textContent = "Buddy Found!";
-            document.getElementById('radar-subtitle').innerHTML = `Matched with <strong>${state.buddy.name}</strong> (Bot)`;
-            setTimeout(() => startQuiz(), 2000);
-        }
+        if (state.isMatchfound) return;
+        setupBuddy();
+        document.querySelector('.radar-status').textContent = 'Buddy Found!';
+        document.getElementById('radar-subtitle').replaceChildren(
+            'Matched with ',
+            el('strong', '', state.buddy.name),
+            ' (Bot)'
+        );
+        state.matchTimeout = setTimeout(() => startQuiz(), 2000);
     }, 10000);
 }
 
 function startLobbyMatch() {
+    clearTimeout(state.matchTimeout);
     showView('matchmaking');
     document.getElementById('radar-container').style.display = 'none';
     document.getElementById('lobby-container').style.display = 'block';
-    
+
     updatePresence('searching');
     syncLobby();
 }
 
 function updatePresence(status) {
+    state.presenceStatus = status;
     if (lobbyChannel) {
         lobbyChannel.track({
             name: state.user.name,
@@ -459,18 +432,23 @@ function searchForRealPlayer() {
 
     if (candidates.length > 0) {
         const target = candidates[Math.floor(Math.random() * candidates.length)];
-        lobbyChannel.send({
-            type: 'broadcast',
-            event: 'match-proposal',
-            payload: {
-                targetId: target.sessionId,
-                senderId: sessionId,
-                senderName: state.user.name,
-                senderPaper: state.user.paper,
-                senderAvatar: state.user.avatar
-            }
-        });
+        sendProposal(target.sessionId);
     }
+}
+
+function sendProposal(targetId) {
+    sentInvites.add(targetId);
+    lobbyChannel.send({
+        type: 'broadcast',
+        event: 'match-proposal',
+        payload: {
+            targetId,
+            senderId: sessionId,
+            senderName: state.user.name,
+            senderPaper: state.user.paper,
+            senderAvatar: state.user.avatar
+        }
+    });
 }
 
 function syncLobby() {
@@ -483,7 +461,12 @@ function syncLobby() {
         presences.forEach(p => {
             // Show users who are IDLE or SEARCHING
             if (p.status === 'idle' || p.status === 'searching') {
-                users.push({ sessionId: id, ...p });
+                users.push({
+                    sessionId: id,
+                    name: safeText(p.name),
+                    paper: safeText(p.paper, 10),
+                    avatar: safeAvatar(p.avatar)
+                });
             }
         });
     });
@@ -514,53 +497,54 @@ function renderLobby() {
         return;
     }
 
-    list.innerHTML = '';
-    state.lobby.onlineUsers.forEach(user => {
-        const card = document.createElement('div');
-        const isSamePaper = user.paper === state.user.paper;
-        card.className = `user-card ${isSamePaper ? 'same-paper' : ''}`;
-        card.innerHTML = `
-            <img src="${user.avatar || '/avatars/male1.png'}" class="avatar">
-            <div class="info">
-                <span class="name">${user.name}</span>
-                <span class="paper">${user.paper} ${isSamePaper ? '⭐' : ''}</span>
-                <div class="user-meta">
-                    <span class="voice-tag">🎙️ Audio Available</span>
-                </div>
-            </div>
-            <button class="btn primary invite-btn" onclick="sendInvite('${user.sessionId}')">Invite</button>
-        `;
-        list.appendChild(card);
-    });
+    list.replaceChildren(...state.lobby.onlineUsers.map(renderLobbyCard));
 }
 
-window.sendInvite = function(targetId) {
+function renderLobbyCard(user) {
+    const isSamePaper = user.paper === state.user.paper;
+    const card = el('div', `user-card ${isSamePaper ? 'same-paper' : ''}`);
+
+    const avatar = el('img', 'avatar');
+    avatar.src = user.avatar;
+
+    const meta = el('div', 'user-meta');
+    meta.append(el('span', 'voice-tag', '🎙️ Audio Available'));
+    const info = el('div', 'info');
+    info.append(
+        el('span', 'name', user.name),
+        el('span', 'paper', `${user.paper} ${isSamePaper ? '⭐' : ''}`),
+        meta
+    );
+
+    const invite = el('button', 'btn primary invite-btn', 'Invite');
+    invite.onclick = () => sendInvite(user.sessionId);
+
+    card.append(avatar, info, invite);
+    return card;
+}
+
+function sendInvite(targetId) {
     const target = state.lobby.onlineUsers.find(u => u.sessionId === targetId);
     if (!target) return;
 
-    lobbyChannel.send({
-        type: 'broadcast',
-        event: 'match-proposal',
-        payload: {
-            targetId: targetId,
-            senderId: sessionId,
-            senderName: state.user.name,
-            senderPaper: state.user.paper,
-            senderAvatar: state.user.avatar
-        }
-    });
-
-    // Show waiting state
+    sendProposal(targetId);
     document.getElementById('matchmaking-subtitle').textContent = `Inviting ${target.name}...`;
-};
+}
 
 function handleIncomingInvite(payload) {
-    if (payload.targetId !== sessionId) return;
-    state.lobby.invitation = payload;
+    if (payload?.targetId !== sessionId) return;
+    // Ignore invites before sign-in, or once we are matched or playing.
+    if (!state.user.name || state.quizStarted || state.buddy) return;
+    state.lobby.invitation = {
+        senderId: payload.senderId,
+        senderName: safeText(payload.senderName),
+        senderPaper: safeText(payload.senderPaper, 10),
+        senderAvatar: safeAvatar(payload.senderAvatar)
+    };
     
     const modal = document.getElementById('invite-modal');
-    document.getElementById('inviter-name').textContent = payload.senderName;
-    document.getElementById('inviter-paper').textContent = payload.senderPaper;
+    document.getElementById('inviter-name').textContent = state.lobby.invitation.senderName;
+    document.getElementById('inviter-paper').textContent = state.lobby.invitation.senderPaper;
     modal.style.display = 'flex';
 
     document.getElementById('accept-invite').onclick = () => acceptInvite();
@@ -572,7 +556,7 @@ function handleIncomingInvite(payload) {
 
 function acceptInvite() {
     const invitation = state.lobby.invitation;
-    if (!invitation) return;
+    if (!invitation || state.buddy) return;
 
     document.getElementById('invite-modal').style.display = 'none';
 
@@ -587,26 +571,38 @@ function acceptInvite() {
         }
     });
 
-    setupStudyRoom(invitation.senderId, invitation.senderName, invitation.senderAvatar);
+    setupStudyRoom(invitation.senderId, invitation.senderName, invitation.senderAvatar, false);
 }
 
 function handleInviteAccepted(payload) {
-    if (payload.targetId !== sessionId) return;
-    setupStudyRoom(payload.senderId, payload.senderName, payload.senderAvatar);
+    const isMatched = state.quizStarted || Boolean(state.buddy);
+    if (!isExpectedAccept(payload, { sessionId, sentInvites, isMatched })) return;
+    setupStudyRoom(
+        payload.senderId,
+        safeText(payload.senderName),
+        safeAvatar(payload.senderAvatar),
+        true
+    );
 }
 
-function setupStudyRoom(buddyId, buddyName, buddyAvatar) {
+function setupStudyRoom(buddyId, buddyName, buddyAvatar, isInitiator) {
     state.isMatchfound = true;
+    clearTimeout(state.matchTimeout);
     state.buddy = {
         id: buddyId,
         sessionId: buddyId,
         name: buddyName,
-        avatar: buddyAvatar || '/avatars/male1.png',
+        avatar: buddyAvatar,
         score: 0,
         status: 'Waiting...',
         isReal: true,
         lastAnswerStatus: null
     };
+
+    // Quick matches and menu invites arrive on other screens, so switch first.
+    showView('matchmaking');
+    document.getElementById('radar-container').style.display = 'none';
+    document.getElementById('lobby-container').style.display = 'block';
 
     // Update UI to Ready State
     document.getElementById('lobby-list').style.display = 'none';
@@ -620,15 +616,20 @@ function setupStudyRoom(buddyId, buddyName, buddyAvatar) {
 
     // Start Voice
     if (voiceManager) {
-        voiceManager.startLocalStream().then(() => {
-            voiceManager.setupPeerConnection(buddyId, true);
-            document.getElementById('voice-controls').style.display = 'flex';
-        });
+        // Only the inviter sends the offer, so the two sides never collide.
+        voiceManager
+            .connect(buddyId, isInitiator)
+            .then(() => {
+                document.getElementById('voice-controls').style.display = 'flex';
+                updateVoiceUI();
+            })
+            .catch(err => console.warn('Voice chat unavailable:', err));
     }
 
     const startBtn = document.getElementById('start-game-btn');
     startBtn.disabled = false;
     startBtn.onclick = () => {
+        startBtn.disabled = true;
         state.lobby.isReady = true;
         document.querySelector('#local-ready-player .ready-tag').classList.add('active');
         
@@ -643,7 +644,7 @@ function setupStudyRoom(buddyId, buddyName, buddyAvatar) {
 }
 
 function handleBuddyReady(payload) {
-    if (payload.targetId !== sessionId) return;
+    if (payload?.targetId !== sessionId || payload.senderId !== state.buddy?.sessionId) return;
     state.lobby.buddyReady = true;
     const tag = document.getElementById('buddy-ready-status');
     tag.textContent = 'READY';
@@ -662,7 +663,28 @@ window.startAIQuiz = function() {
     startQuiz();
 };
 
+function handleScoreUpdate(payload) {
+    const update = parseScoreUpdate(payload, state.buddy?.sessionId);
+    if (!update) return;
+
+    state.buddy.score = update.score;
+    if (update.hasAnswered) state.buddy.answeredIndex = update.questionIndex;
+    if (update.questionIndex === state.currentQuestionIndex) {
+        state.buddy.status = update.hasAnswered ? 'Answered!' : 'Thinking...';
+        state.buddy.lastAnswerStatus = update.lastAnswerStatus;
+    }
+    // Render only: replying with our own update would loop between the clients.
+    if (state.quizStarted) {
+        renderScores();
+        checkBothAnswered();
+    }
+}
+
 function startQuiz() {
+    if (state.quizStarted) return;
+    state.quizStarted = true;
+    clearTimeout(state.matchTimeout);
+
     const paper = state.user.paper;
     if (paper === 'FM' || paper === 'AFM') {
         state.currentQuestions = questionPools.FM;
@@ -676,15 +698,7 @@ function startQuiz() {
         state.currentQuestions = questionPools.TX;
     }
     
-    if (lobbyChannel) {
-        lobbyChannel.track({
-            name: state.user.name,
-            paper: state.user.paper,
-            status: 'in-game',
-            sessionId: sessionId,
-            joined_at: new Date().toISOString()
-        });
-    }
+    updatePresence('in-game');
 
     showView('quiz');
     renderQuestion();
@@ -693,9 +707,13 @@ function startQuiz() {
 function renderQuestion() {
     state.isAnswered = false;
     state.user.lastAnswerStatus = null;
-    state.buddy.lastAnswerStatus = null;
-    state.buddy.status = 'Thinking...';
-    state.timeLeft = 108;
+    state.isAdvancing = false;
+    // A live buddy may already have answered this question.
+    if (state.buddy.answeredIndex !== state.currentQuestionIndex) {
+        state.buddy.lastAnswerStatus = null;
+        state.buddy.status = 'Thinking...';
+    }
+    state.timeLeft = QUESTION_SECONDS;
     
     const question = state.currentQuestions[state.currentQuestionIndex];
     if (!question) { finishQuiz(); return; }
@@ -738,7 +756,7 @@ function renderMCQ(container, question) {
         const btn = document.createElement('button');
         btn.className = 'choice-btn';
         btn.dataset.key = key;
-        btn.innerHTML = `<span class="choice-letter">${key}</span> <span>${val}</span>`;
+        btn.append(el('span', 'choice-letter', key), ' ', el('span', '', val));
         btn.onclick = () => {
             if (state.isAnswered) return;
             if (isMulti) {
@@ -820,17 +838,10 @@ function handleAnswer(choiceId, element) {
     if (state.isAnswered) return;
     state.isAnswered = true;
     const question = state.currentQuestions[state.currentQuestionIndex];
-    let isCorrect = false;
-    if (Array.isArray(question.answer)) {
-        const userAns = Array.isArray(choiceId) ? choiceId.sort() : [choiceId];
-        const correctAns = [...question.answer].sort();
-        isCorrect = JSON.stringify(userAns.map(a => a.toLowerCase())) === JSON.stringify(correctAns.map(a => a.toLowerCase()));
-    } else {
-        isCorrect = (choiceId.toString().toLowerCase() === question.answer.toString().toLowerCase());
-    }
+    const isCorrect = isCorrectAnswer(question, choiceId);
     if (isCorrect) {
         state.user.lastAnswerStatus = 'correct';
-        state.user.score += calculatePoints();
+        state.user.score += calculatePoints(state.timeLeft);
         if (element) element.classList.add('correct');
         if (Array.isArray(question.answer)) {
             const btns = document.querySelectorAll('.choice-btn');
@@ -838,7 +849,7 @@ function handleAnswer(choiceId, element) {
         }
     } else {
         state.user.lastAnswerStatus = 'wrong';
-        state.user.score -= 500;
+        state.user.score -= WRONG_ANSWER_PENALTY;
         if (element) element.classList.add('wrong');
         const btns = document.querySelectorAll('.choice-btn');
         btns.forEach(b => {
@@ -847,7 +858,8 @@ function handleAnswer(choiceId, element) {
             else if (b.classList.contains('selected') || b === element) b.classList.add('wrong');
         });
     }
-    updateScores();
+    renderScores();
+    broadcastScore();
     checkBothAnswered();
 }
 
@@ -859,20 +871,23 @@ function handleCategorizationAnswer(choices) {
     question.items.forEach(item => { if (choices[item.id] === item.answer) correctCount++; });
     if (correctCount === question.items.length) {
         state.user.lastAnswerStatus = 'correct';
-        state.user.score += calculatePoints();
+        state.user.score += calculatePoints(state.timeLeft);
     } else {
         state.user.lastAnswerStatus = 'wrong';
-        state.user.score -= 500;
+        state.user.score -= WRONG_ANSWER_PENALTY;
     }
-    updateScores();
+    renderScores();
+    broadcastScore();
     checkBothAnswered();
 }
 
-function calculatePoints() { return Math.round(1000 + (state.timeLeft / 108) * 500); }
-
-function checkBothAnswered() { if (state.isAnswered && state.buddy.status === 'Answered!') nextQuestion(); }
+function checkBothAnswered() {
+    if (state.isAnswered && state.buddy.answeredIndex === state.currentQuestionIndex) nextQuestion();
+}
 
 function nextQuestion() {
+    if (state.isAdvancing) return;
+    state.isAdvancing = true;
     if (state.timer) clearInterval(state.timer);
     stopBotSimulation();
     setTimeout(() => {
@@ -884,46 +899,58 @@ function nextQuestion() {
 
 function renderBuddy() {
     const list = document.getElementById('competitors-list');
-    list.innerHTML = '';
-    const players = [ { ...state.user, isUser: true }, { ...state.buddy, isUser: false } ].sort((a, b) => b.score - a.score);
-    players.forEach(player => {
-        const item = document.createElement('div');
-        item.className = `competitor-item ${player.isUser ? 'user' : ''}`;
-        let statusClass = '';
-        if (player.status === 'Thinking...') statusClass = 'thinking';
-        if (player.lastAnswerStatus === 'correct') statusClass = 'correct';
-        if (player.lastAnswerStatus === 'wrong') statusClass = 'wrong';
-        const isSpeaking = player.isUser ? state.voice.isLocalSpeaking : state.voice.isRemoteSpeaking;
-        
-        item.innerHTML = `
-            <div class="comp-avatar-wrapper ${isSpeaking ? 'speaking' : ''}">
-                <img src="${player.avatar}" class="comp-avatar">
-                <div class="status-dot ${statusClass}"></div>
-            </div>
-            <div class="comp-info">
-                <span class="comp-name">
-                    ${player.name || 'You'} 
-                    ${!player.isUser ? '' : `<span class="user-details">(${state.user.paper} | ${state.user.lastScore}% | ${state.user.institute})</span>`}
-                </span>
-                <span class="comp-status">${player.isUser ? (state.isAnswered ? 'Answered' : 'Thinking...') : player.status}</span>
-            </div>
-            <div class="comp-score">${player.score}</div>
-        `;
-        list.appendChild(item);
-    });
+    const players = [
+        { ...state.user, isUser: true },
+        { ...state.buddy, isUser: false }
+    ].sort((a, b) => b.score - a.score);
+    list.replaceChildren(...players.map(renderCompetitor));
 }
 
-function updateScores() {
+function renderCompetitor(player) {
+    let statusClass = '';
+    if (player.status === 'Thinking...') statusClass = 'thinking';
+    if (player.lastAnswerStatus === 'correct') statusClass = 'correct';
+    if (player.lastAnswerStatus === 'wrong') statusClass = 'wrong';
+    const isSpeaking = player.isUser ? state.voice.isLocalSpeaking : state.voice.isRemoteSpeaking;
+
+    const avatarWrapper = el('div', `comp-avatar-wrapper ${isSpeaking ? 'speaking' : ''}`);
+    const avatar = el('img', 'comp-avatar');
+    avatar.src = player.avatar;
+    avatarWrapper.append(avatar, el('div', `status-dot ${statusClass}`));
+
+    const name = el('span', 'comp-name', player.name || 'You');
+    if (player.isUser) {
+        const { paper, lastScore, institute } = state.user;
+        name.append(' ', el('span', 'user-details', `(${paper} | ${lastScore}% | ${institute})`));
+    }
+    const userStatus = state.isAnswered ? 'Answered' : 'Thinking...';
+    const info = el('div', 'comp-info');
+    info.append(name, el('span', 'comp-status', player.isUser ? userStatus : player.status));
+
+    const item = el('div', `competitor-item ${player.isUser ? 'user' : ''}`);
+    item.append(avatarWrapper, info, el('div', 'comp-score', player.score));
+    return item;
+}
+
+function renderScores() {
     document.getElementById('user-score-header').textContent = state.user.score;
     document.getElementById('buddy-score-header').textContent = state.buddy.score;
     renderBuddy();
-    if (state.buddy.isReal && lobbyChannel) {
-        lobbyChannel.send({
-            type: 'broadcast',
-            event: 'score-update',
-            payload: { sessionId: sessionId, score: state.user.score, status: state.isAnswered ? 'Answered!' : 'Thinking...', lastAnswerStatus: state.user.lastAnswerStatus }
-        });
-    }
+}
+
+function broadcastScore() {
+    if (!state.buddy.isReal || !lobbyChannel) return;
+    lobbyChannel.send({
+        type: 'broadcast',
+        event: 'score-update',
+        payload: {
+            sessionId,
+            questionIndex: state.currentQuestionIndex,
+            score: state.user.score,
+            status: state.isAnswered ? 'Answered!' : 'Thinking...',
+            lastAnswerStatus: state.user.lastAnswerStatus
+        }
+    });
 }
 
 function simulateBuddy() {
@@ -936,14 +963,15 @@ function simulateBuddy() {
         const isCorrect = Math.random() < state.buddy.skillLevel;
         if (isCorrect) {
             state.buddy.lastAnswerStatus = 'correct';
-            const botTimeLeft = Math.max(0, 108 - (thinkingTime / 1000));
-            state.buddy.score += Math.round(1000 + (botTimeLeft / 108) * 500);
+            const botTimeLeft = QUESTION_SECONDS - thinkingTime / 1000;
+            state.buddy.score += calculatePoints(botTimeLeft);
         } else {
             state.buddy.lastAnswerStatus = 'wrong';
-            state.buddy.score -= 500;
+            state.buddy.score -= WRONG_ANSWER_PENALTY;
         }
         state.buddy.status = 'Answered!';
-        updateScores();
+        state.buddy.answeredIndex = state.currentQuestionIndex;
+        renderScores();
         checkBothAnswered();
     }, thinkingTime);
     state.botActions.push(action);
@@ -961,11 +989,11 @@ function startTimer() {
     state.timer = setInterval(() => {
         state.timeLeft -= 1;
         text.textContent = state.timeLeft;
-        const offset = circumference - (state.timeLeft / 108) * circumference;
+        const offset = circumference - (state.timeLeft / QUESTION_SECONDS) * circumference;
         circle.style.strokeDashoffset = offset;
         if (state.timeLeft <= 0) {
             clearInterval(state.timer);
-            if (!state.isAnswered || state.buddy.status !== 'Answered!') nextQuestion();
+            nextQuestion();
         }
     }, 1000);
 }
@@ -977,19 +1005,24 @@ async function finishQuiz() {
     }
     showView('results');
     const finalLeaderboard = document.getElementById('final-leaderboard');
-    finalLeaderboard.innerHTML = '';
-    const sorted = [ { ...state.user, isUser: true }, { ...state.buddy, isUser: false } ].sort((a, b) => b.score - a.score);
-    sorted.forEach((player, index) => {
-        const item = document.createElement('div');
-        item.className = `rank-item ${index === 0 ? 'winner' : ''}`;
-        item.innerHTML = `
-            <div class="hero-info"><span class="rank">#${index + 1}</span><span class="hero-name">${player.name || 'You'}</span></div>
-            <span class="hero-score">${player.score}</span>
-        `;
-        finalLeaderboard.appendChild(item);
-    });
+    const sorted = [
+        { ...state.user, isUser: true },
+        { ...state.buddy, isUser: false }
+    ].sort((a, b) => b.score - a.score);
+    finalLeaderboard.replaceChildren(
+        ...sorted.map((player, index) => {
+            const hero = el('div', 'hero-info');
+            hero.append(
+                el('span', 'rank', `#${index + 1}`),
+                el('span', 'hero-name', player.name || 'You')
+            );
+            const item = el('div', `rank-item ${index === 0 ? 'winner' : ''}`);
+            item.append(hero, el('span', 'hero-score', player.score));
+            return item;
+        })
+    );
     if (state.user.supabaseId) {
-        try { await supabase.from('study_buddy_users').update({ final_score: state.user.score }).eq('id', state.user.supabaseId); }
+        try { await saveFinalScore(supabase, state.user.supabaseId, state.user.score); }
         catch (err) { console.error('Error updating final score:', err); }
     }
 }

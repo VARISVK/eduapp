@@ -5,6 +5,9 @@ export class VoiceManager {
         this.callbacks = callbacks; // { onRemoteStream, onLocalSpeaking, onRemoteSpeaking }
         this.peerConnection = null;
         this.localStream = null;
+        this.peerId = null; // the only peer whose signals are accepted
+        this.ready = Promise.resolve();
+        this.signalQueue = Promise.resolve();
         this.isMuted = false;
         
         this.config = {
@@ -18,10 +21,21 @@ export class VoiceManager {
     }
 
     setupSignaling() {
-        this.channel.on('broadcast', { event: 'webrtc-signal' }, payload => {
-            if (payload.targetId !== this.sessionId) return;
-            this.handleSignal(payload);
+        this.channel.on('broadcast', { event: 'webrtc-signal' }, ({ payload }) => {
+            if (payload?.targetId !== this.sessionId) return;
+            // Handle signals in order: candidates must not overtake their offer.
+            this.signalQueue = this.signalQueue
+                .then(() => this.handleSignal(payload))
+                .catch(err => console.warn('WebRTC signalling failed:', err));
         });
+    }
+
+    /** Starts the microphone and connects to one matched peer. */
+    connect(peerId, isInitiator) {
+        this.peerId = peerId;
+        this.ready = this.startLocalStream()
+            .then(() => this.setupPeerConnection(peerId, isInitiator));
+        return this.ready;
     }
 
     async startLocalStream() {
@@ -83,6 +97,8 @@ export class VoiceManager {
 
     async handleSignal(payload) {
         const { senderId, signal } = payload;
+        if (!this.peerId || senderId !== this.peerId || !signal) return;
+        await this.ready;
 
         if (signal.type === 'offer') {
             if (!this.peerConnection) this.setupPeerConnection(senderId, false);
@@ -161,6 +177,7 @@ export class VoiceManager {
     }
 
     stop() {
+        this.peerId = null;
         if (this.localStream) {
             this.localStream.getTracks().forEach(track => track.stop());
         }
