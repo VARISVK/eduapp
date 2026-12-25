@@ -310,13 +310,17 @@ function proceedToMenu() {
     startBtn.onclick = () => showChoiceMenu();
 }
 
-window.showChoiceMenu = function () {
+function showChoiceMenu() {
     document.getElementById('choice-modal').style.display = 'flex';
-};
+}
+// Also used by inline handlers in the markup.
+window.showChoiceMenu = showChoiceMenu;
 
-window.closeModal = function (id) {
+function closeModal(id) {
     document.getElementById(id).style.display = 'none';
-};
+}
+// Also used by inline handlers in the markup.
+window.closeModal = closeModal;
 
 // Bind Choice Options
 document.getElementById('choose-quick').onclick = () => {
@@ -753,7 +757,7 @@ function renderQuestion() {
     } else if (question.type === 'categorization') {
         renderCategorization(container, question);
     } else if (question.type === 'input') {
-        renderInput(container, question);
+        renderInput(container);
     }
 
     renderBuddy();
@@ -835,7 +839,7 @@ function renderCategorization(container, question) {
     container.appendChild(table);
 }
 
-function renderInput(container, question) {
+function renderInput(container) {
     const wrapper = document.createElement('div');
     wrapper.className = 'input-container';
     const input = document.createElement('input');
